@@ -1,4 +1,5 @@
 import { CheerioAPI, load as loadCheerio } from 'cheerio';
+import dayjs from 'dayjs';
 import { fetchApi } from '@libs/fetch';
 import { Plugin } from '@/types/plugin';
 import { defaultCover } from '@libs/defaultCover';
@@ -8,13 +9,18 @@ import { NovelStatus } from '@libs/novelStatus';
 // const isUrlAbsolute = require('@/lib/utils');
 // const parseDate = require('@libs/parseDate');
 
+type SyosetuApiEntry = {
+  end: number;
+  general_lastup: string;
+};
+
 class Syosetu implements Plugin.PluginBase {
   id = 'yomou.syosetu';
   name = 'Syosetu';
   icon = 'src/jp/syosetu/icon.png';
   site = 'https://yomou.syosetu.com/';
   novelPrefix = 'https://ncode.syosetu.com';
-  version = '1.1.4';
+  version = '1.1.5';
   headers = {
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -103,19 +109,31 @@ class Syosetu implements Plugin.PluginBase {
     const body = await result.text();
     const loadedCheerio = loadCheerio(body);
 
-    // Parse status
-    let status = 'Unknown';
-    if (
-      loadedCheerio('.c-announce').text().includes('連載中') ||
-      loadedCheerio('.c-announce').text().includes('未完結')
-    ) {
-      status = NovelStatus.Ongoing;
-    } else if (
-      loadedCheerio('.c-announce').text().includes('更新されていません')
-    ) {
-      status = NovelStatus.OnHiatus;
-    } else if (loadedCheerio('.c-announce').text().includes('完結')) {
-      status = NovelStatus.Completed;
+    // Parse status via the official Syosetu API: the novel page itself no
+    // longer displays any ongoing/completed text for the novel (the site's
+    // `.c-announce` block only shows login/R15 notices; any "連載中"/"完結"
+    // strings found elsewhere on the page belong to unrelated recommendation
+    // widgets), so scraping the HTML for status is unreliable.
+    const ncodeMatch = novelPath.match(/\/([a-zA-Z0-9]+)\/?$/);
+    let status: string = NovelStatus.Unknown;
+    if (ncodeMatch) {
+      const ncode = ncodeMatch[1];
+      try {
+        const apiResult = await fetchApi(
+          `https://api.syosetu.com/novelapi/api/?out=json&ncode=${ncode}`,
+        );
+        const apiJson = (await apiResult.json()) as [unknown, SyosetuApiEntry];
+        const entry = apiJson[1];
+        if (entry.end === 1) {
+          status = NovelStatus.Completed;
+        } else if (dayjs().diff(dayjs(entry.general_lastup), 'day') > 365) {
+          status = NovelStatus.OnHiatus;
+        } else {
+          status = NovelStatus.Ongoing;
+        }
+      } catch {
+        status = NovelStatus.Unknown;
+      }
     }
 
     // Create novel object with metadata
