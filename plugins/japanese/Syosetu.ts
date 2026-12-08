@@ -2,7 +2,6 @@ import { CheerioAPI, load as loadCheerio } from 'cheerio';
 import dayjs from 'dayjs';
 import { fetchApi } from '@libs/fetch';
 import { Plugin } from '@/types/plugin';
-import { defaultCover } from '@libs/defaultCover';
 import { FilterTypes, Filters } from '@libs/filterInputs';
 import { NovelStatus } from '@libs/novelStatus';
 // const novelStatus = require('@/types/constants');
@@ -65,7 +64,6 @@ class Syosetu implements Plugin.PluginBase {
         const novel: Plugin.NovelItem = {
           path: url.replace(this.novelPrefix, ''),
           name,
-          cover: defaultCover,
         };
         novels.push(novel);
       });
@@ -146,7 +144,6 @@ class Syosetu implements Plugin.PluginBase {
         .trim(),
       status: status,
       artist: '',
-      cover: defaultCover,
       chapters: [],
       genres: loadedCheerio('meta[property="og:description"]')
         .attr('content')
@@ -272,7 +269,6 @@ class Syosetu implements Plugin.PluginBase {
           pageNovels.push({
             name: novelDIV.text(), // get the name
             path: novelPath, // get last part of the link
-            cover: defaultCover,
           });
         }
       });

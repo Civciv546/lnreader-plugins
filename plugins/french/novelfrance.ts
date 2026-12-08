@@ -2,7 +2,6 @@ import { fetchApi } from '@libs/fetch';
 import { Plugin } from '@/types/plugin';
 import { NovelStatus } from '@libs/novelStatus';
 import { Filters, FilterTypes } from '@libs/filterInputs';
-import { defaultCover } from '@libs/defaultCover';
 
 const PAGE_SIZE = 24;
 
@@ -59,7 +58,7 @@ class NovelFrancePlugin implements Plugin.PluginBase {
   name = 'NovelFrance';
   icon = 'src/fr/novelfrance/icon.png';
   site = 'https://novelfrance.fr/';
-  version = '1.0.0';
+  version = '1.0.3';
 
   private async fetchJson<T>(url: string): Promise<T> {
     const r = await fetchApi(url);
@@ -67,8 +66,8 @@ class NovelFrancePlugin implements Plugin.PluginBase {
     return (await r.json()) as T;
   }
 
-  private buildCoverUrl(coverImage?: string | null): string {
-    if (!coverImage) return defaultCover;
+  private buildCoverUrl(coverImage?: string | null): string | undefined {
+    if (!coverImage) return undefined;
     return new URL(coverImage, this.site).href;
   }
 
@@ -192,7 +191,8 @@ class NovelFrancePlugin implements Plugin.PluginBase {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+      .replace(/'/g, '&#39;')
+      .replace(/&lt;(\/?)(i|em|b|strong|u)&gt;/gi, '<$1$2>');
   }
 
   async parseChapter(chapterPath: string): Promise<string> {
@@ -205,9 +205,18 @@ class NovelFrancePlugin implements Plugin.PluginBase {
     if (title) parts.push(`<h1>${this.escapeHtml(title)}</h1>`);
 
     for (const p of data.paragraphs || []) {
-      if (title && p.index === 0) continue;
       const content = (p.content || '').trim();
       if (!content) continue;
+
+      // Si le paragraphe d'index 0 est une répétition exacte du titre du chapitre, on l'ignore
+      if (
+        title &&
+        p.index === 0 &&
+        content.toLowerCase() === title.trim().toLowerCase()
+      ) {
+        continue;
+      }
+
       parts.push(`<p>${this.escapeHtml(content)}</p>`);
     }
 

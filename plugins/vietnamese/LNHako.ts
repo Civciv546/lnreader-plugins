@@ -1,5 +1,6 @@
 import { fetchApi } from '@libs/fetch';
 import { Parser } from 'htmlparser2';
+import { load as parseHTML } from 'cheerio';
 import { HTMLParser2Util, Plugin } from '@/types/plugin';
 import { NovelStatus } from '@libs/novelStatus';
 import { FilterTypes, Filters } from '@libs/filterInputs';
@@ -19,7 +20,7 @@ class HakoPlugin implements Plugin.PluginBase {
   name = 'Hako';
   icon = 'src/vi/hakolightnovel/icon.png';
   site = 'https://ln.hako.vn';
-  version = '1.1.0';
+  version = '1.2.1';
   parseNovels(url: string) {
     return fetchApi(url)
       .then(res => res.text())
@@ -58,10 +59,15 @@ class HakoPlugin implements Plugin.PluginBase {
   }
   popularNovels(
     pageNo: number,
-    { filters }: Plugin.PopularNovelsOptions<typeof this.filters>,
+    {
+      showLatestNovels,
+      filters,
+    }: Plugin.PopularNovelsOptions<typeof this.filters>,
   ): Promise<Plugin.NovelItem[]> {
     let link = this.site + '/danh-sach';
-    if (filters) {
+    if (showLatestNovels) {
+      link += '?sapxep=capnhat&page=' + pageNo;
+    } else if (filters) {
       if (filters.alphabet.value) {
         link += '/' + filters.alphabet.value;
       }
@@ -135,37 +141,29 @@ class HakoPlugin implements Plugin.PluginBase {
       Status,
       Unknown,
     }
-    const getInfosHandler: HTMLParser2Util.Handler & { info: InfoItem } = {
+    // Rows are identified by their label: the site omits rows (e.g. author) on most series now.
+    const getInfosHandler: HTMLParser2Util.Handler & {
+      info: InfoItem;
+      label: string;
+      isReadingLabel: boolean;
+    } = {
       isStarted: false,
+      isDone: false,
       info: InfoItem.Unknown,
+      label: '',
+      isReadingLabel: false,
       onopentag(name, attribs) {
-        if (attribs['class'] === 'info-item') {
-          switch (this.info) {
-            case InfoItem.Unknown:
-              if (!novel.author) {
-                this.info = InfoItem.Author;
-              }
-              break;
-            case InfoItem.Author:
-              this.info = InfoItem.Artist;
-              break;
-            case InfoItem.Artist:
-              this.info = InfoItem.Status;
-              break;
-            // we dont need the other info (if exist)
-            case InfoItem.Status:
-              this.info = InfoItem.Unknown;
-              break;
-            default:
-              break;
-          }
-        }
-        if (name === 'a') {
+        if (attribs['class'] === 'info-name') {
+          this.isReadingLabel = true;
+          this.label = '';
+        } else if (name === 'a') {
           this.isStarted = true;
         }
       },
       ontext(data) {
-        if (this.isStarted) {
+        if (this.isReadingLabel) {
+          this.label += data;
+        } else if (this.isStarted) {
           switch (this.info) {
             case InfoItem.Author:
               novel.author += data;
@@ -182,10 +180,20 @@ class HakoPlugin implements Plugin.PluginBase {
         }
       },
       onclosetag(name) {
-        if (this.isStarted) {
+        if (this.isReadingLabel) {
+          this.isReadingLabel = false;
+          if (this.label.includes('Tác giả')) {
+            this.info = InfoItem.Author;
+          } else if (this.label.includes('Họa sĩ')) {
+            this.info = InfoItem.Artist;
+          } else if (this.label.includes('Tình trạng')) {
+            this.info = InfoItem.Status;
+          } else {
+            this.info = InfoItem.Unknown;
+          }
+        } else if (name === 'a') {
           this.isStarted = false;
-        }
-        if (name === 'a' && this.info === InfoItem.Status) {
+        } else if (name === 'div') {
           this.isDone = true;
         }
       },
@@ -205,7 +213,7 @@ class HakoPlugin implements Plugin.PluginBase {
       tempChapter: {} as Plugin.ChapterItem,
       onopentag(name, attribs) {
         if (this.isStarted) {
-          if (name === 'a' && attribs['title'] !== null) {
+          if (name === 'a' && attribs['title']) {
             const chapterName = attribs['title'];
             let chapterNumber = Number(
               chapterName.match(/Chương\s*(\d+)/i)?.[1],
@@ -223,24 +231,30 @@ class HakoPlugin implements Plugin.PluginBase {
               this.part++;
             }
             this.tempChapter = {
-              path: attribs['href'],
+              path: attribs['href']?.replace(/^(https?:\/\/[^/]+)/, ''),
               name: chapterName,
               page: this.currentVolume,
               chapterNumber: chapterNumber,
             };
-          } else if (attribs['class'] === 'chapter-time') {
+          } else if (
+            attribs['class'] === 'chapter-time' &&
+            this.tempChapter.path
+          ) {
             this.readingTime = true;
           }
         }
       },
       ontext(data) {
         if (this.readingTime) {
-          const chapterTime = data.split('/').map(x => Number(x));
-          this.tempChapter.releaseTime = new Date(
-            chapterTime[2],
-            chapterTime[1],
-            chapterTime[0],
-          ).toISOString();
+          // DD/MM/YYYY -> YYYY-MM-DD: a date-only value has no timezone to shift it by a day.
+          const chapterTime = data.trim().split('/');
+          if (chapterTime.length === 3) {
+            this.tempChapter.releaseTime = [
+              chapterTime[2],
+              chapterTime[1],
+              chapterTime[0],
+            ].join('-');
+          }
           chapters.push(this.tempChapter);
           this.readingTime = false;
           this.tempChapter = {} as Plugin.ChapterItem;
@@ -306,7 +320,7 @@ class HakoPlugin implements Plugin.PluginBase {
           }
         } else if (attribs['class'] === 'summary-content') {
           this.action = ParseNovelAction.GetSummary;
-        } else if (attribs['class'] === 'series-gerne-item') {
+        } else if (attribs['class']?.includes('series-gerne-item')) {
           this.action = ParseNovelAction.GetGenres;
         } else if (attribs['class'] === 'info-item') {
           this.action = ParseNovelAction.GetInfos;
@@ -332,6 +346,7 @@ class HakoPlugin implements Plugin.PluginBase {
             break;
           case ParseNovelAction.GetInfos:
             if (this.handlers.GetInfos?.isDone) {
+              this.handlers.GetInfos.isDone = false;
               this.action = ParseNovelAction.Unknown;
             }
             break;
@@ -347,6 +362,11 @@ class HakoPlugin implements Plugin.PluginBase {
     };
     return fetchApi(this.site + novelPath)
       .then(res => res.text())
+      .then(html => {
+        // Original works listed under /truyen/<id> answer with a meta refresh to /sang-tac/<id>-<slug>.
+        const redirect = html.match(/http-equiv="refresh"[^>]*url='([^']+)'/i);
+        return redirect ? fetchApi(redirect[1]).then(res => res.text()) : html;
+      })
       .then(html => {
         const parser = new Parser({
           onopentag(name, attributes) {
@@ -386,13 +406,20 @@ class HakoPlugin implements Plugin.PluginBase {
           case 'Tạm ngưng':
             novel.status = NovelStatus.OnHiatus;
             break;
+          case 'Đã hoàn thành':
           case 'Completed':
             novel.status = NovelStatus.Completed;
             break;
           default:
             novel.status = NovelStatus.Unknown;
         }
-        novel.genres = novel.genres?.replace(/,*\s*$/, '');
+        novel.genres = novel.genres
+          ?.split(',')
+          .map(genre => genre.trim())
+          .filter(Boolean)
+          .join(',');
+        novel.author = novel.author?.trim();
+        novel.artist = novel.artist?.trim();
         novel.name = novel.name.trim();
         novel.summary = novel.summary?.trim();
         return novel;
@@ -401,12 +428,47 @@ class HakoPlugin implements Plugin.PluginBase {
   parseChapter(chapterPath: string): Promise<string> {
     return fetchApi(this.site + chapterPath)
       .then(res => res.text())
-      .then(
-        html =>
-          html.match(
-            /(<div id="chapter-content".+?>[^]+)<div style="text-align: center;/,
-          )?.[1] || 'Không tìm thấy nội dung',
-      );
+      .then(html => {
+        const $ = parseHTML(html);
+        const protectedEl = $('#chapter-c-protected');
+        if (protectedEl.length) {
+          const s = protectedEl.attr('data-s') || 'none';
+          const k = protectedEl.attr('data-k') || '';
+          let c: string[] = [];
+          try {
+            c = JSON.parse(protectedEl.attr('data-c') || '[]');
+          } catch {
+            // ignore
+          }
+
+          if (Array.isArray(c) && c.length > 0) {
+            c.sort((a, b) => +a.substring(0, 4) - +b.substring(0, 4));
+
+            const decryptedChunks = c.map(chunk => {
+              const ciphertext = chunk.substring(4);
+              if (s === 'xor_shuffle') {
+                return decryptXor(ciphertext, k);
+              } else if (s === 'base64_reverse') {
+                return decryptBase64Reverse(ciphertext);
+              } else {
+                return decryptNone(ciphertext);
+              }
+            });
+
+            let decryptedHtml = decryptedChunks.join('');
+            decryptedHtml = decryptedHtml.replace(
+              /\[note(\d+)\]/gi,
+              '<span id="anchor-note$1" class="note-icon none-print inline note-tooltip" data-tooltip-content="#note$1 .note-content" data-note-id="note$1"><i class="fas fa-sticky-note"></i></span><a id="anchor-note$1" class="inline-print none" href="#note$1">[note]</a>',
+            );
+
+            protectedEl.replaceWith(decryptedHtml);
+          }
+        }
+
+        $('a[href^="/truyen/"]').has('img[src*="chapter-banners"]').remove();
+
+        return $('#chapter-content').html() || 'Không tìm thấy nội dung';
+      });
   }
   searchNovels(
     searchTerm: string,
@@ -493,6 +555,26 @@ class HakoPlugin implements Plugin.PluginBase {
       ],
     },
   } satisfies Filters;
+}
+
+function decodeBase64(str: string): Uint8Array {
+  return Uint8Array.from(atob(str), c => c.charCodeAt(0));
+}
+
+function decryptXor(ciphertext: string, key: string): string {
+  const data = decodeBase64(ciphertext);
+  const keyLen = key.length;
+  const decrypted = data.map((byte, i) => byte ^ key.charCodeAt(i % keyLen));
+  return new TextDecoder('utf-8').decode(decrypted);
+}
+
+function decryptBase64Reverse(ciphertext: string): string {
+  const reversed = ciphertext.split('').reverse().join('');
+  return new TextDecoder('utf-8').decode(decodeBase64(reversed));
+}
+
+function decryptNone(ciphertext: string): string {
+  return new TextDecoder('utf-8').decode(decodeBase64(ciphertext));
 }
 
 export default new HakoPlugin();
