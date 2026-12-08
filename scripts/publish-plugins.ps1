@@ -27,6 +27,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 echo "Compiling TypeScript..."
 npx tsc --project tsconfig.production.json
+# Personal fork: publish Japanese sources only
+Get-ChildItem .js/plugins | Where-Object Name -ne 'japanese' | Remove-Item -Recurse -Force
 npm run build:manifest
 
 if (-not (Test-Path .dist) -or -not (Get-ChildItem -Path .dist -Force)) {

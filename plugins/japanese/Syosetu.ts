@@ -19,7 +19,7 @@ class Syosetu implements Plugin.PluginBase {
   icon = 'src/jp/syosetu/icon.png';
   site = 'https://yomou.syosetu.com/';
   novelPrefix = 'https://ncode.syosetu.com';
-  version = '1.1.5';
+  version = '1.2.0';
   headers = {
     'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -122,7 +122,9 @@ class Syosetu implements Plugin.PluginBase {
         );
         const apiJson = (await apiResult.json()) as [unknown, SyosetuApiEntry];
         const entry = apiJson[1];
-        if (entry.end === 1) {
+        // end: 0 = completed or short story, 1 = ongoing
+        // https://dev.syosetu.com/man/api/
+        if (entry.end === 0) {
           status = NovelStatus.Completed;
         } else if (dayjs().diff(dayjs(entry.general_lastup), 'day') > 365) {
           status = NovelStatus.OnHiatus;
