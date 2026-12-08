@@ -9,7 +9,7 @@ class KakuyomuPlugin implements Plugin.PluginBase {
   name = 'kakuyomu';
   icon = 'src/jp/kakuyomu/icon.png';
   site = 'https://kakuyomu.jp';
-  version = '1.0.1';
+  version = '1.1.0';
   filters = {
     genre: {
       type: FilterTypes.Picker,
@@ -62,20 +62,24 @@ class KakuyomuPlugin implements Plugin.PluginBase {
     }
     const html = await fetchText(url.toString());
     const $ = loadCheerio(html);
-    const novels: Plugin.NovelItem[] = [];
 
-    $('.widget-media-genresWorkList-right > .widget-work').each((_, elem) => {
-      const anchor = $(elem).find('a.widget-workCard-titleLabel');
-      const path = anchor.attr('href');
-      if (!path) return;
-      const name = anchor.text();
-      novels.push({
-        name,
-        path,
-      });
+    const json = JSON.parse(
+      $('script#__NEXT_DATA__[type="application/json"]').html() || '{}',
+    );
+    const apolloState: Record<string, unknown> =
+      json?.props?.pageProps?.__APOLLO_STATE__ ?? {};
+    // Promoted works are also on the page, so follow only the ranking query
+    const ranking = Object.entries(apolloState.ROOT_QUERY ?? {}).find(([key]) =>
+      key.startsWith('rankedWorks('),
+    )?.[1] as { nodes: { __ref: string }[] } | undefined;
+    if (!ranking) {
+      throw new Error(`Kakuyomu: no ranking data found at ${url}`);
+    }
+
+    return ranking.nodes.map(({ __ref }) => {
+      const work = apolloState[__ref] as Work;
+      return { name: work.title, path: `/works/${work.id}` };
     });
-
-    return novels;
   }
 
   async parseNovel(novelPath: string): Promise<Plugin.SourceNovel> {
